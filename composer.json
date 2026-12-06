@@ -40,6 +40,7 @@
     "slevomat/coding-standard": "~8.8",
     "squizlabs/php_codesniffer": "^3.2",
     "symfony/var-dumper": "^8.1",
+    "thefrosty/wp-utilities-dev": "dev-main",
     "wp-coding-standards/wpcs": "^3.4",
     "wp-phpunit/wp-phpunit": "^7.0",
     "yoast/phpunit-polyfills": "^4.0"
@@ -56,8 +57,8 @@
   },
   "scripts": {
     "install-codestandards": "Dealerdirect\\Composer\\Plugin\\Installers\\PHPCodeSniffer\\Plugin::run",
-    "phpcs": "bash ./vendor/thefrosty/wp-utilities/bin/phpcs.sh --standard=phpcs-ruleset.xml",
-    "phpcs:fix": "bash ./vendor/thefrosty/wp-utilities/bin/phpcbf.sh --standard=phpcs-ruleset.xml",
+    "phpcs": "bash ./vendor/bin/phpcs.sh --standard=phpcs-ruleset.xml",
+    "phpcs:fix": "bash ./vendor/bin/phpcbf.sh --standard=phpcs-ruleset.xml",
     "phpunit": "./vendor/bin/phpunit --colors --coverage-html ./tests/results && php ./tests/clover-results.php ./tests/clover.xml 20",
     "tests": [
       "@phpcs",
