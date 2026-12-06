@@ -6,6 +6,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+* Update `thefrosty/wp-utilities` to `^4.3`.
 
 ## 1.8.0 - 2026-11-24
 
