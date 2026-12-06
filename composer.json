@@ -28,7 +28,7 @@
     "ext-openssl": "*",
     "composer/installers": "~2.0",
     "symfony/http-foundation": "^8.1.11",
-    "thefrosty/wp-utilities": "^4.0"
+    "thefrosty/wp-utilities": "^4.3"
   },
   "require-dev": {
     "ext-simplexml": "*",
