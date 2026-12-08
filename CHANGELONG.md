@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 * Update `thefrosty/wp-utilities` to `^4.3`.
+* Group multi-line log entries (stack traces, multi-line messages) instead of listing each line, newest first.
+* Collapse repeated entries into one, with a "logged N times" count; the error count now counts entries, not lines.
+* Label the PHP error type (Fatal error, Warning, Deprecated, ...) and escape the log contents.
 
 ## 1.8.0 - 2026-11-24
 

@@ -9,11 +9,16 @@ use TheFrosty\WpUtilities\Plugin\AbstractHookProvider;
 use TheFrosty\WpUtilities\Plugin\HttpFoundationRequestInterface;
 use TheFrosty\WpUtilities\Plugin\HttpFoundationRequestTrait;
 use TheFrosty\WpUtilities\WpAdmin\Capabilities;
+use function _n;
 use function add_query_arg;
 use function admin_url;
 use function apply_filters;
-use function array_reverse;
+use function array_map;
+use function array_slice;
 use function check_ajax_referer;
+use function count;
+use function esc_attr;
+use function esc_html;
 use function esc_html__;
 use function fclose;
 use function file;
@@ -22,22 +27,23 @@ use function filesize;
 use function fopen;
 use function get_current_user_id;
 use function getenv;
+use function implode;
 use function is_array;
 use function is_resource;
 use function is_super_admin;
+use function mb_strlen;
+use function mb_substr;
 use function network_home_url;
+use function number_format_i18n;
 use function parse_url;
 use function preg_match;
-use function preg_replace;
 use function printf;
 use function remove_query_arg;
 use function round;
 use function sanitize_key;
 use function sprintf;
 use function strip_tags;
-use function strlen;
 use function strtolower;
-use function substr;
 use function wp_add_dashboard_widget;
 use function wp_add_inline_script;
 use function wp_create_nonce;
@@ -47,6 +53,7 @@ use function wp_safe_redirect;
 use function wp_send_json_error;
 use function wp_send_json_success;
 use function wp_verify_nonce;
+use const PHP_EOL;
 use const PHP_URL_HOST;
 use const WP_CONTENT_DIR;
 use const WP_MEMORY_LIMIT;
@@ -165,8 +172,8 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
                     wp_safe_redirect(admin_url());
                     exit;
                 }
-                $errors = file($filename);
-                $this->formatErrors($errors, 1000, 10000);
+                $parser = new LogParser();
+                $this->formatErrors($parser->parse(file($filename)), 1000, 10000);
                 exit;
         }
     }
@@ -313,47 +320,116 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
     }
 
     /**
-     * Format the error log array.
-     * @param array $errors
-     * @param int $length
-     * @param int $limit
+     * Output the log entries, newest first.
+     * @param LogEntry[] $entries The parsed log entries (see LogParser::parse()).
+     * @param int $length Maximum length of each line before it's truncated.
+     * @param int $limit Maximum number of entries to show.
      */
-    private function formatErrors(array $errors, int $length, int $limit): void
+    private function formatErrors(array $entries, int $length, int $limit): void
     {
+        $full_view = $limit >= 1000;
         printf(
-            '<div id="%s-php-errors" style="height:%s;overflow:scroll;padding:0;border:1px solid #ccc;">',
-            $this->getDomain(),
-            $limit >= 1000 ? '100%' : '350px'
+            '<div id="%s-php-errors" style="max-height:%s;overflow:auto;padding:0;border:1px solid #ccc;">',
+            esc_attr($this->getDomain()),
+            $full_view ? 'none' : '350px'
         );
-        echo '<ol style="padding:0;margin:0;">';
+        echo '<ol style="padding:0;margin:0;list-style:none;">';
 
-        $i = 0;
-        foreach (array_reverse($errors) as $error) {
-            $i++; // phpcs:ignore
+        foreach (array_slice($entries, 0, $limit) as $i => $entry) {
             printf(
-                '<li style="padding:%s;background-color:%s;border-bottom:1px solid #ececec;margin:0">',
-                $limit >= 1000 ? '15px 5px' : '8px 5px 10px',
-                $i % 2 === 0 ? '#faf9f7' : '#fdfdfd'
+                '<li style="padding:%s;background-color:%s;border-bottom:1px solid #ececec;margin:0;' .
+                'overflow-wrap:anywhere;">',
+                $full_view ? '15px 5px' : '8px 5px 10px',
+                $i % 2 === 0 ? '#fdfdfd' : '#faf9f7'
             );
-            $errorOutput = preg_replace('/\[([^]]+)]/', '<strong>[$1]</strong>', $error, 1);
-
-            if (strlen($errorOutput) > $length) {
-                echo substr(strip_tags($errorOutput, 'strong'), 0, $length) . ' [...]';
-            } else {
-                echo $errorOutput;
-            }
+            $this->formatEntry($entry, $length);
             echo '</li>';
+        }
 
-            if ($i > $limit) {
-                printf(
-                    '<li style="padding:2px;border-bottom:2px solid #ccc;"><em>%s</em></li>',
-                    sprintf(esc_html__('More than %d errors in log...', 'wp-debug-log-widget'), $limit)
-                );
-
-                break;
-            }
+        if (count($entries) > $limit) {
+            printf(
+                '<li style="padding:2px;border-bottom:2px solid #ccc;"><em>%s</em></li>',
+                sprintf(esc_html__('More than %d errors in log...', 'wp-debug-log-widget'), $limit)
+            );
         }
         echo '</ol></div>';
+    }
+
+    /**
+     * Output a single log entry: timestamp, error type, message, repeat count and any detail lines (stack trace).
+     * @param LogEntry $entry
+     * @param int $length Maximum length of each line before it's truncated.
+     */
+    private function formatEntry(LogEntry $entry, int $length): void
+    {
+        if ($entry->getTimestamp() !== null) {
+            printf('<strong>[%s]</strong> ', esc_html($entry->getTimestamp()));
+        }
+
+        if ($entry->getType() !== null) {
+            printf(
+                '<span style="color:%s;font-weight:600;">%s:</span> ',
+                esc_attr($this->getTypeColor($entry->getType())),
+                esc_html($entry->getType())
+            );
+        }
+
+        echo esc_html($this->truncate($entry->getMessage(), $length));
+
+        if ($entry->getCount() > 1) {
+            printf(
+                ' <em style="color:#646970;white-space:nowrap;">(%s)</em>',
+                esc_html(
+                    sprintf(
+                        _n('logged %s time', 'logged %s times', $entry->getCount(), 'wp-debug-log-widget'),
+                        number_format_i18n($entry->getCount())
+                    )
+                )
+            );
+        }
+
+        if ($entry->getDetails() !== []) {
+            printf(
+                '<pre style="margin:6px 0 0;padding:6px;background-color:#f6f7f7;font-size:11px;' .
+                'white-space:pre-wrap;overflow-wrap:anywhere;">%s</pre>',
+                esc_html(
+                    implode(
+                        PHP_EOL,
+                        array_map(fn(string $line): string => $this->truncate($line, $length), $entry->getDetails())
+                    )
+                )
+            );
+        }
+    }
+
+    /**
+     * The label color for a PHP error type (WordPress admin palette).
+     * @param string $type
+     * @return string
+     */
+    private function getTypeColor(string $type): string
+    {
+        return match ($type) {
+            LogEntry::TYPE_FATAL_ERROR, LogEntry::TYPE_PARSE_ERROR => '#d63638',
+            LogEntry::TYPE_WARNING => '#996800',
+            LogEntry::TYPE_NOTICE => '#2271b1',
+            default => '#646970',
+        };
+    }
+
+    /**
+     * Truncate a string to a maximum length (multibyte safe), appending ` [...]` when it's cut.
+     * @param string $value
+     * @param int $length
+     * @return string
+     */
+    private function truncate(string $value, int $length): string
+    {
+        if (mb_strlen($value) <= $length) {
+            return $value;
+        }
+
+        return mb_substr($value, 0, $length) . ' [...]';
     }
 
     /**

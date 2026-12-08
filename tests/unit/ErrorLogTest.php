@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace TheFrosty\Tests\WpDebugLogWidget;
 
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\UsesClass;
 use ReflectionException;
 use Symfony\Component\HttpFoundation\Request;
 use TheFrosty\WpDebugLogWidget\ErrorLog;
+use TheFrosty\WpDebugLogWidget\LogEntry;
+use TheFrosty\WpDebugLogWidget\LogParser;
 use Throwable;
 use function admin_url;
 use function function_exists;
@@ -19,6 +22,8 @@ use function parse_url;
 use function sanitize_key;
 use function set_current_screen;
 use function strpos;
+use function substr;
+use function substr_count;
 use function wp_json_encode;
 use function wp_set_current_user;
 use const PHP_URL_HOST;
@@ -28,6 +33,8 @@ use const PHP_URL_HOST;
  * @package TheFrosty\Tests\WpDebugLogWidget
  */
 #[CoversClass(ErrorLog::class)]
+#[UsesClass(LogParser::class)]
+#[UsesClass(LogEntry::class)]
 class ErrorLogTest extends TestCase
 {
 
@@ -184,5 +191,86 @@ class ErrorLogTest extends TestCase
         } catch (Throwable $throwable) {
             $this->assertInstanceOf(ReflectionException::class, $throwable);
         }
+    }
+
+    /**
+     * Test formatErrors() renders multi-line entries in order, with their type, repeat count and stack trace.
+     */
+    public function testFormatErrorsMultiLineLog(): void
+    {
+        $parser = new LogParser();
+        $entries = $parser->parse(LogParserTest::getLogLines(LogParserTest::LOG_MULTI_LINE));
+        $actual = $this->getFormatErrorsOutput($entries, 300, 100);
+
+        $this->assertSame(5, substr_count($actual, '<li '));
+        $this->assertSame(4, substr_count($actual, 'Fatal error:</span>'));
+        $this->assertSame(4, substr_count($actual, '(logged 2 times)'));
+        $this->assertSame(5, substr_count($actual, '<pre '));
+        // The newest entry comes first, with its detail lines kept in order below it.
+        $this->assertStringStartsWith(
+            '<strong>[08-Dec-2026 16:20:22 UTC]</strong> Email from',
+            substr($actual, strpos($actual, '<strong>'))
+        );
+        $this->assertStringContainsString(
+            "Stack trace:\n#0 {main}\n  thrown in /sites/frosty.golf/files/wp-settings.php on line 34</pre>",
+            $actual
+        );
+        $this->assertStringNotContainsString('More than', $actual);
+    }
+
+    /**
+     * Test formatErrors() collapses repeated entries, and limits the number of entries shown.
+     */
+    public function testFormatErrorsSingleLineLog(): void
+    {
+        $parser = new LogParser();
+        $entries = $parser->parse(LogParserTest::getLogLines(LogParserTest::LOG_SINGLE_LINE));
+
+        $actual = $this->getFormatErrorsOutput($entries, 300, 100);
+        $this->assertSame(2, substr_count($actual, '<li '));
+        $this->assertStringContainsString('Deprecated:</span>', $actual);
+        $this->assertStringContainsString('(logged 159 times)', $actual);
+        $this->assertStringContainsString('Warning:</span>', $actual);
+        $this->assertStringContainsString('(logged 3 times)', $actual);
+        $this->assertStringNotContainsString('<pre ', $actual);
+
+        $actual = $this->getFormatErrorsOutput($entries, 20, 1);
+        $this->assertStringContainsString('Using null as an arr [...]', $actual);
+        $this->assertStringNotContainsString('Warning:</span>', $actual);
+        $this->assertStringContainsString('More than 1 errors in log...', $actual);
+    }
+
+    /**
+     * Test formatErrors() escapes the log contents.
+     */
+    public function testFormatErrorsEscapesHtml(): void
+    {
+        $parser = new LogParser();
+        $entries = $parser->parse([
+            "[08-Dec-2026 16:11:25 UTC] <script>alert('message')</script>\n",
+            "<img src=x onerror=alert('detail')>\n",
+        ]);
+        $actual = $this->getFormatErrorsOutput($entries, 300, 100);
+
+        $this->assertStringNotContainsString('<script>', $actual);
+        $this->assertStringNotContainsString('<img', $actual);
+        $this->assertStringContainsString('&lt;script&gt;', $actual);
+        $this->assertStringContainsString('&lt;img src=x', $actual);
+    }
+
+    /**
+     * Get the output of formatErrors().
+     * @param LogEntry[] $entries
+     * @param int $length
+     * @param int $limit
+     * @return string
+     */
+    private function getFormatErrorsOutput(array $entries, int $length, int $limit): string
+    {
+        $formatErrors = $this->reflection->getMethod('formatErrors');
+        ob_start();
+        $formatErrors->invoke($this->error_log, $entries, $length, $limit);
+
+        return (string)ob_get_clean();
     }
 }

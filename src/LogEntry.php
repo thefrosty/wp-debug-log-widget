@@ -1,0 +1,104 @@
+<?php
+
+declare(strict_types=1);
+
+namespace TheFrosty\WpDebugLogWidget;
+
+use function implode;
+use function md5;
+
+/**
+ * One entry in the debug log: a timestamped line plus any lines that follow it (stack traces, mail bodies, etc.).
+ * Identical entries are collapsed into one, with the count holding how many times it was logged.
+ * @package TheFrosty\WpDebugLogWidget
+ */
+final class LogEntry
+{
+
+    public const string TYPE_DEPRECATED = 'Deprecated';
+    public const string TYPE_FATAL_ERROR = 'Fatal error';
+    public const string TYPE_NOTICE = 'Notice';
+    public const string TYPE_PARSE_ERROR = 'Parse error';
+    public const string TYPE_WARNING = 'Warning';
+
+    /**
+     * LogEntry constructor.
+     * @param string|null $timestamp The timestamp of the (most recent) occurrence, without brackets.
+     * @param string|null $type The PHP error type (e.g. "Fatal error"), or null for a custom message.
+     * @param string $message The first line, without the timestamp and PHP error type prefix.
+     * @param string[] $details The lines logged after the first line.
+     * @param int $count How many times this entry was logged.
+     */
+    public function __construct(
+        private ?string $timestamp,
+        private readonly ?string $type,
+        private readonly string $message,
+        private readonly array $details = [],
+        private int $count = 1
+    ) {
+    }
+
+    /**
+     * The timestamp of the most recent occurrence.
+     * @return string|null
+     */
+    public function getTimestamp(): ?string
+    {
+        return $this->timestamp;
+    }
+
+    /**
+     * The PHP error type (e.g. "Fatal error"), or null for a custom message.
+     * @return string|null
+     */
+    public function getType(): ?string
+    {
+        return $this->type;
+    }
+
+    /**
+     * The first line, without the timestamp and PHP error type prefix.
+     * @return string
+     */
+    public function getMessage(): string
+    {
+        return $this->message;
+    }
+
+    /**
+     * The lines logged after the first line.
+     * @return string[]
+     */
+    public function getDetails(): array
+    {
+        return $this->details;
+    }
+
+    /**
+     * How many times this entry was logged.
+     * @return int
+     */
+    public function getCount(): int
+    {
+        return $this->count;
+    }
+
+    /**
+     * Key used to find identical entries (everything except the timestamp).
+     * @return string
+     */
+    public function getKey(): string
+    {
+        return md5(implode("\n", [$this->type ?? '', $this->message, ...$this->details]));
+    }
+
+    /**
+     * Record another occurrence of this entry.
+     * @param string|null $timestamp The timestamp of the newer occurrence.
+     */
+    public function addOccurrence(?string $timestamp): void
+    {
+        $this->count++;
+        $this->timestamp = $timestamp ?? $this->timestamp;
+    }
+}

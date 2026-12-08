@@ -3,6 +3,7 @@
 declare(strict_types=1); // phpcs:disable
 
 use TheFrosty\WpDebugLogWidget\ErrorLog;
+use TheFrosty\WpDebugLogWidget\LogParser;
 
 if (!($this instanceof ErrorLog)) {
     wp_die(
@@ -13,7 +14,8 @@ if (!($this instanceof ErrorLog)) {
     );
 }
 
-$errors = file($this->getLogFileName());
+$parser = new LogParser();
+$errors = $parser->parse(file($this->getLogFileName()) ?: []);
 $length = absint(apply_filters(ErrorLog::TAG_LOG_FILE_LENGTH, 300));
 $limit = absint(apply_filters(ErrorLog::TAG_LOG_FILE_LIMIT, 100));
 $query = $this->getRequest()->query;
@@ -32,10 +34,10 @@ $html = sprintf(
     _n(
         '<span id="wp-debug-errors-count">%s error</span>',
         '<span id="wp-debug-errors-count">%s errors</span>',
-        count($errors),
+        $parser->countOccurrences($errors),
         'wp-debug-log-widget'
     ),
-    number_format_i18n(count($errors))
+    number_format_i18n($parser->countOccurrences($errors))
 );
 
 if ($this->currentUserCan()) {
