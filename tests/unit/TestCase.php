@@ -43,7 +43,7 @@ class TestCase extends WP_UnitTestCase
     public function setUp(): void
     {
         parent::setUp();
-        // Set the filename to the root of the plugin (not the test plugin (so we have asset access without mocks).
+        // Set the filename to the root of the plugin (not the test plugin, so we have asset access without mocks).
         $filename = dirname(__DIR__, 2) . '/wp-debug-log-widget.php';
         $this->plugin = PluginFactory::create('wp-debug-log-widget', $filename);
     }
