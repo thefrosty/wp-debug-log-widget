@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 * Update `thefrosty/wp-utilities` to `^4.3`.
+* Group multi-line log entries (stack traces, multi-line messages) instead of listing each line, newest first.
+* Collapse repeated entries into one, with a "logged N times" count; the error count now counts entries, not lines.
+* Label the PHP error type (Fatal error, Warning, Deprecated, ...) and escape the log contents.
+* Don't truncate entries in the full log view; truncated widget entries link to the same entry in the full view.
+* Check the log file size before parsing it in the full log view, as the widget already did.
+* Use `wp_convert_hr_to_bytes()` to read `WP_MEMORY_LIMIT`, which can be an int (it threw a `TypeError`) or `-1` (no limit).
 
 ## 1.8.0 - 2026-11-24
 

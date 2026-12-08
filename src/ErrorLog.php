@@ -9,12 +9,18 @@ use TheFrosty\WpUtilities\Plugin\AbstractHookProvider;
 use TheFrosty\WpUtilities\Plugin\HttpFoundationRequestInterface;
 use TheFrosty\WpUtilities\Plugin\HttpFoundationRequestTrait;
 use TheFrosty\WpUtilities\WpAdmin\Capabilities;
+use function _n;
 use function add_query_arg;
 use function admin_url;
 use function apply_filters;
-use function array_reverse;
+use function array_map;
+use function array_slice;
 use function check_ajax_referer;
+use function count;
+use function esc_attr;
+use function esc_html;
 use function esc_html__;
+use function esc_url;
 use function fclose;
 use function file;
 use function file_exists;
@@ -22,31 +28,35 @@ use function filesize;
 use function fopen;
 use function get_current_user_id;
 use function getenv;
-use function is_array;
+use function implode;
+use function is_file;
+use function is_readable;
 use function is_resource;
 use function is_super_admin;
+use function mb_strlen;
+use function mb_substr;
 use function network_home_url;
+use function number_format_i18n;
 use function parse_url;
-use function preg_match;
-use function preg_replace;
 use function printf;
 use function remove_query_arg;
 use function round;
 use function sanitize_key;
 use function sprintf;
 use function strip_tags;
-use function strlen;
-use function strtolower;
-use function substr;
 use function wp_add_dashboard_widget;
 use function wp_add_inline_script;
+use function wp_convert_hr_to_bytes;
 use function wp_create_nonce;
+use function wp_die;
 use function wp_enqueue_script;
+use function wp_nonce_url;
 use function wp_register_script;
 use function wp_safe_redirect;
 use function wp_send_json_error;
 use function wp_send_json_success;
 use function wp_verify_nonce;
+use const PHP_EOL;
 use const PHP_URL_HOST;
 use const WP_CONTENT_DIR;
 use const WP_MEMORY_LIMIT;
@@ -156,17 +166,18 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
                 );
                 exit;
             case self::ARG_VIEW:
-                if (
-                    !$query->get(self::NONCE) ||
-                    !wp_verify_nonce($query->get(self::NONCE), self::ACTION) ||
-                    !file_exists($filename) ||
-                    !is_array(file($filename))
-                ) {
+                if (!$query->get(self::NONCE) || !wp_verify_nonce($query->get(self::NONCE), self::ACTION)) {
                     wp_safe_redirect(admin_url());
                     exit;
                 }
-                $errors = file($filename);
-                $this->formatErrors($errors, 1000, 10000);
+                try {
+                    $this->validateLogFile($filename);
+                } catch (RuntimeException $e) {
+                    wp_die(esc_html($e->getMessage()));
+                }
+                $parser = new LogParser();
+                // The full view isn't truncated.
+                $this->formatErrors($parser->parse(file($filename) ?: []), null, 10000);
                 exit;
         }
     }
@@ -286,23 +297,7 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
         }
 
         try {
-            $file_size = filesize($filename);
-            $memory_limit_bytes = $this->byteConvert(WP_MEMORY_LIMIT);
-            // If there is an error.
-            if ($file_size === false || !$memory_limit_bytes) {
-                throw new RuntimeException('Error reading filesize or getting WP_MEMORY_LIMIT');
-            }
-            // If the file size is greater than our allowed server memory (minus 5MB).
-            if ($file_size >= ($memory_limit_bytes - (5 * 1024))) {
-                throw new RuntimeException(
-                    sprintf(
-                        'File size (%s MB) exceeds the memory limit defined by WP_MEMORY_LIMIT of %s. 
-                        Not parsing to avoid possible exhaustion errors.',
-                        round($file_size / 1024 / 1024, 2),
-                        WP_MEMORY_LIMIT
-                    )
-                );
-            }
+            $this->validateLogFile($filename);
         } catch (RuntimeException $e) {
             printf('<p><em>%s <br><code>%s</code></em></p>', esc_html($e->getMessage()), $filename);
 
@@ -313,67 +308,175 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
     }
 
     /**
-     * Format the error log array.
-     * @param array $errors
-     * @param int $length
-     * @param int $limit
+     * Make sure the log file can be read into memory: it must exist, and be smaller than WP_MEMORY_LIMIT (minus 5KB).
+     * @param string $filename
+     * @throws RuntimeException When the file can't be read, or is too big to parse.
      */
-    private function formatErrors(array $errors, int $length, int $limit): void
+    private function validateLogFile(string $filename): void
     {
-        printf(
-            '<div id="%s-php-errors" style="height:%s;overflow:scroll;padding:0;border:1px solid #ccc;">',
-            $this->getDomain(),
-            $limit >= 1000 ? '100%' : '350px'
-        );
-        echo '<ol style="padding:0;margin:0;">';
-
-        $i = 0;
-        foreach (array_reverse($errors) as $error) {
-            $i++; // phpcs:ignore
-            printf(
-                '<li style="padding:%s;background-color:%s;border-bottom:1px solid #ececec;margin:0">',
-                $limit >= 1000 ? '15px 5px' : '8px 5px 10px',
-                $i % 2 === 0 ? '#faf9f7' : '#fdfdfd'
+        if (!is_file($filename) || !is_readable($filename)) {
+            throw new RuntimeException(
+                esc_html__('There was a problem reading the debug log file.', 'wp-debug-log-widget')
             );
-            $errorOutput = preg_replace('/\[([^]]+)]/', '<strong>[$1]</strong>', $error, 1);
+        }
 
-            if (strlen($errorOutput) > $length) {
-                echo substr(strip_tags($errorOutput, 'strong'), 0, $length) . ' [...]';
-            } else {
-                echo $errorOutput;
-            }
+        $file_size = filesize($filename);
+        if ($file_size === false) {
+            throw new RuntimeException('Error reading filesize');
+        }
+        // WP_MEMORY_LIMIT can be a shorthand string (256M) or an int; -1 means no limit.
+        $memory_limit_bytes = wp_convert_hr_to_bytes((string)WP_MEMORY_LIMIT);
+        // If the file size is greater than our allowed server memory (minus 5KB).
+        if ($memory_limit_bytes > 0 && $file_size >= ($memory_limit_bytes - (5 * 1024))) {
+            throw new RuntimeException(
+                sprintf(
+                    'File size (%s MB) exceeds the memory limit defined by WP_MEMORY_LIMIT of %s. 
+                    Not parsing to avoid possible exhaustion errors.',
+                    round($file_size / 1024 / 1024, 2),
+                    WP_MEMORY_LIMIT
+                )
+            );
+        }
+    }
+
+    /**
+     * Output the log entries, newest first.
+     * @param LogEntry[] $entries The parsed log entries (see LogParser::parse()).
+     * @param int|null $length Maximum length of each line before it's truncated, null for no truncation (full view).
+     * @param int $limit Maximum number of entries to show.
+     */
+    private function formatErrors(array $entries, ?int $length, int $limit): void
+    {
+        $full_view = $length === null;
+        printf(
+            '<div id="%s-php-errors" style="max-height:%s;overflow:auto;padding:0;border:1px solid #ccc;">',
+            esc_attr($this->getDomain()),
+            $full_view ? 'none' : '350px'
+        );
+        echo '<ol style="padding:0;margin:0;list-style:none;">';
+
+        foreach (array_slice($entries, 0, $limit) as $i => $entry) {
+            printf(
+                '<li id="%s" style="padding:%s;background-color:%s;border-bottom:1px solid #ececec;margin:0;' .
+                'overflow-wrap:anywhere;">',
+                esc_attr($this->getEntryId($entry)),
+                $full_view ? '15px 5px' : '8px 5px 10px',
+                $i % 2 === 0 ? '#fdfdfd' : '#faf9f7'
+            );
+            $this->formatEntry($entry, $length);
             echo '</li>';
+        }
 
-            if ($i > $limit) {
-                printf(
-                    '<li style="padding:2px;border-bottom:2px solid #ccc;"><em>%s</em></li>',
-                    sprintf(esc_html__('More than %d errors in log...', 'wp-debug-log-widget'), $limit)
-                );
-
-                break;
-            }
+        if (count($entries) > $limit) {
+            printf(
+                '<li style="padding:2px;border-bottom:2px solid #ccc;"><em>%s</em></li>',
+                sprintf(esc_html__('More than %d errors in log...', 'wp-debug-log-widget'), $limit)
+            );
         }
         echo '</ol></div>';
     }
 
     /**
-     * Convert an input value to Bytes.
-     * @link https://stackoverflow.com/a/11813414/558561
-     * @param mixed $input
-     * @return int|null
+     * Output a single log entry: timestamp, error type, message, repeat count and any detail lines (stack trace).
+     * When anything was truncated, link to the entry in the (untruncated) full view.
+     * @param LogEntry $entry
+     * @param int|null $length Maximum length of each line before it's truncated, null for no truncation.
      */
-    private function byteConvert(mixed $input): ?int
+    private function formatEntry(LogEntry $entry, ?int $length): void
     {
-        preg_match('/(\d+)(\w+)/', $input, $matches);
-        $type = !isset($matches[2]) ? '' : strtolower($matches[2]);
-        $output = match ($type) {
-            'b' => $matches[1],
-            'kb' => $matches[1] * 1024,
-            'm', 'mb' => $matches[1] * 1024 * 1024,
-            'g', 'gb', 't', 'tb' => $matches[1] * 1024 * 1024 * 1024,
-            default => null,  // or handle the default case.
-        };
+        $message = $this->truncate($entry->getMessage(), $length);
+        $details = array_map(fn(string $line): string => $this->truncate($line, $length), $entry->getDetails());
+        $truncated = $message !== $entry->getMessage() || $details !== $entry->getDetails();
 
-        return !isset($output) ? null : (int)$output;
+        if ($entry->getTimestamp() !== null) {
+            printf('<strong>[%s]</strong> ', esc_html($entry->getTimestamp()));
+        }
+
+        if ($entry->getType() !== null) {
+            printf(
+                '<span style="color:%s;font-weight:600;">%s:</span> ',
+                esc_attr($this->getTypeColor($entry->getType())),
+                esc_html($entry->getType())
+            );
+        }
+
+        echo esc_html($message);
+
+        if ($entry->getCount() > 1) {
+            printf(
+                ' <em style="color:#646970;white-space:nowrap;">(%s)</em>',
+                esc_html(
+                    sprintf(
+                        _n('logged %s time', 'logged %s times', $entry->getCount(), 'wp-debug-log-widget'),
+                        number_format_i18n($entry->getCount())
+                    )
+                )
+            );
+        }
+
+        if ($details !== []) {
+            printf(
+                '<pre style="margin:6px 0 0;padding:6px;background-color:#f6f7f7;font-size:11px;' .
+                'white-space:pre-wrap;overflow-wrap:anywhere;">%s</pre>',
+                esc_html(implode(PHP_EOL, $details))
+            );
+        }
+
+        if ($truncated) {
+            printf(
+                '<p style="margin:6px 0 0;"><a href="%s" target="_blank">%s</a></p>',
+                esc_url($this->getViewUrl() . '#' . $this->getEntryId($entry)),
+                esc_html__('View full entry', 'wp-debug-log-widget')
+            );
+        }
+    }
+
+    /**
+     * The HTML ID of an entry, used to link to it in the full view.
+     * @param LogEntry $entry
+     * @return string
+     */
+    private function getEntryId(LogEntry $entry): string
+    {
+        return sprintf('%s-%s', self::KEY, $entry->getKey());
+    }
+
+    /**
+     * The (nonced) URL of the full view.
+     * @return string
+     */
+    private function getViewUrl(): string
+    {
+        return wp_nonce_url(add_query_arg(self::KEY, self::ARG_VIEW, ''), self::ACTION, self::NONCE);
+    }
+
+    /**
+     * The label color for a PHP error type (WordPress admin palette).
+     * @param string $type
+     * @return string
+     */
+    private function getTypeColor(string $type): string
+    {
+        return match ($type) {
+            LogEntry::TYPE_FATAL_ERROR, LogEntry::TYPE_PARSE_ERROR => '#d63638',
+            LogEntry::TYPE_WARNING => '#996800',
+            LogEntry::TYPE_NOTICE => '#2271b1',
+            default => '#646970',
+        };
+    }
+
+    /**
+     * Truncate a string to a maximum length (multibyte safe), appending ` [...]` when it's cut.
+     * @param string $value
+     * @param int|null $length Null for no truncation.
+     * @return string
+     */
+    private function truncate(string $value, ?int $length): string
+    {
+        if ($length === null || mb_strlen($value) <= $length) {
+            return $value;
+        }
+
+        return mb_substr($value, 0, $length) . ' [...]';
     }
 }

@@ -1,0 +1,36 @@
+[03-Dec-2026 18:00:24 UTC] PHP Fatal error:  Uncaught Error: Undefined constant "ABSPATH" in /sites/frosty.golf/files/wp-settings.php:34
+Stack trace:
+#0 {main}
+  thrown in /sites/frosty.golf/files/wp-settings.php on line 34
+[03-Dec-2026 18:00:25 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function add_action() in /sites/frosty.golf/files/wp-includes/blocks/latest-posts.php:283
+Stack trace:
+#0 {main}
+  thrown in /sites/frosty.golf/files/wp-includes/blocks/latest-posts.php on line 283
+[03-Dec-2026 18:00:25 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function add_action() in /sites/frosty.golf/files/wp-includes/blocks/rss.php:145
+Stack trace:
+#0 {main}
+  thrown in /sites/frosty.golf/files/wp-includes/blocks/rss.php on line 145
+[03-Dec-2026 18:00:25 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function add_action() in /sites/frosty.golf/files/wp-includes/blocks/search.php:240
+Stack trace:
+#0 {main}
+  thrown in /sites/frosty.golf/files/wp-includes/blocks/search.php on line 240
+[05-Dec-2026 06:04:57 UTC] PHP Fatal error:  Uncaught Error: Undefined constant "ABSPATH" in /sites/frosty.golf/files/wp-settings.php:34
+Stack trace:
+#0 {main}
+  thrown in /sites/frosty.golf/files/wp-settings.php on line 34
+[05-Dec-2026 06:04:58 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function add_action() in /sites/frosty.golf/files/wp-includes/blocks/latest-posts.php:283
+Stack trace:
+#0 {main}
+  thrown in /sites/frosty.golf/files/wp-includes/blocks/latest-posts.php on line 283
+[05-Dec-2026 06:04:58 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function add_action() in /sites/frosty.golf/files/wp-includes/blocks/rss.php:145
+Stack trace:
+#0 {main}
+  thrown in /sites/frosty.golf/files/wp-includes/blocks/rss.php on line 145
+[05-Dec-2026 06:04:58 UTC] PHP Fatal error:  Uncaught Error: Call to undefined function add_action() in /sites/frosty.golf/files/wp-includes/blocks/search.php:240
+Stack trace:
+#0 {main}
+  thrown in /sites/frosty.golf/files/wp-includes/blocks/search.php on line 240
+[08-Dec-2026 16:20:22 UTC] Email from TheFrosty\WpLoginLocker\WpMail\WpMail failed to send.
+Send time: December 8 2026 08:20:22
+To: austin@example.co
+Subject: Your login link for @FrostyGolfs
