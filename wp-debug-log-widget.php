@@ -23,6 +23,7 @@ namespace TheFrosty\WpDebugLogWidget;
 defined('ABSPATH') || exit;
 
 use TheFrosty\WpUtilities\Plugin\PluginFactory;
+use TheFrosty\WpUtilities\Utils\Composer;
 use TheFrosty\WpUtilities\WpAdmin\DisablePluginAutoUpdates;
 use TheFrosty\WpUtilities\WpAdmin\DisablePluginUpdateCheck;
 use TheFrosty\WpUtilities\WpAdmin\GitHubUpdateChecker;
@@ -36,8 +37,8 @@ if (is_readable(__DIR__ . '/vendor/autoload.php')) {
 
 $plugin = PluginFactory::create('debug-log-widget', __FILE__);
 $plugin
-    ->addIfCondition(DisablePluginUpdateCheck::class, false)
-    ->addIfCondition(DisablePluginAutoUpdates::class, false)
+    ->addIfCondition(DisablePluginUpdateCheck::class, Composer::isComposerInstall($plugin))
+    ->addIfCondition(DisablePluginAutoUpdates::class, Composer::isComposerInstall($plugin))
     ->addOnHook(GitHubUpdateChecker::class, 'plugins_loaded', admin_only: true, args: ['thefrosty/wp-debug-log-widget'])
     ->addOnHook(ErrorLog::class, 'admin_init', 10, true);
 
