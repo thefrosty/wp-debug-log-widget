@@ -38,16 +38,15 @@ use function mb_substr;
 use function network_home_url;
 use function number_format_i18n;
 use function parse_url;
-use function preg_match;
 use function printf;
 use function remove_query_arg;
 use function round;
 use function sanitize_key;
 use function sprintf;
 use function strip_tags;
-use function strtolower;
 use function wp_add_dashboard_widget;
 use function wp_add_inline_script;
+use function wp_convert_hr_to_bytes;
 use function wp_create_nonce;
 use function wp_die;
 use function wp_enqueue_script;
@@ -322,13 +321,13 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
         }
 
         $file_size = filesize($filename);
-        $memory_limit_bytes = $this->byteConvert(WP_MEMORY_LIMIT);
-        // If there is an error.
-        if ($file_size === false || !$memory_limit_bytes) {
-            throw new RuntimeException('Error reading filesize or getting WP_MEMORY_LIMIT');
+        if ($file_size === false) {
+            throw new RuntimeException('Error reading filesize');
         }
+        // WP_MEMORY_LIMIT can be a shorthand string (256M) or an int; -1 means no limit.
+        $memory_limit_bytes = wp_convert_hr_to_bytes((string)WP_MEMORY_LIMIT);
         // If the file size is greater than our allowed server memory (minus 5KB).
-        if ($file_size >= ($memory_limit_bytes - (5 * 1024))) {
+        if ($memory_limit_bytes > 0 && $file_size >= ($memory_limit_bytes - (5 * 1024))) {
             throw new RuntimeException(
                 sprintf(
                     'File size (%s MB) exceeds the memory limit defined by WP_MEMORY_LIMIT of %s. 
@@ -479,26 +478,5 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
         }
 
         return mb_substr($value, 0, $length) . ' [...]';
-    }
-
-    /**
-     * Convert an input value to Bytes.
-     * @link https://stackoverflow.com/a/11813414/558561
-     * @param mixed $input
-     * @return int|null
-     */
-    private function byteConvert(mixed $input): ?int
-    {
-        preg_match('/(\d+)(\w+)/', $input, $matches);
-        $type = !isset($matches[2]) ? '' : strtolower($matches[2]);
-        $output = match ($type) {
-            'b' => $matches[1],
-            'kb' => $matches[1] * 1024,
-            'm', 'mb' => $matches[1] * 1024 * 1024,
-            'g', 'gb', 't', 'tb' => $matches[1] * 1024 * 1024 * 1024,
-            default => null,  // or handle the default case.
-        };
-
-        return !isset($output) ? null : (int)$output;
     }
 }
