@@ -7,12 +7,14 @@ namespace TheFrosty\Tests\WpDebugLogWidget;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\UsesClass;
 use ReflectionException;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\Request;
 use TheFrosty\WpDebugLogWidget\ErrorLog;
 use TheFrosty\WpDebugLogWidget\LogEntry;
 use TheFrosty\WpDebugLogWidget\LogParser;
 use Throwable;
 use function admin_url;
+use function dirname;
 use function function_exists;
 use function method_exists;
 use function network_home_url;
@@ -21,6 +23,8 @@ use function ob_start;
 use function parse_url;
 use function sanitize_key;
 use function set_current_screen;
+use function sprintf;
+use function str_repeat;
 use function strpos;
 use function substr;
 use function substr_count;
@@ -259,13 +263,69 @@ class ErrorLogTest extends TestCase
     }
 
     /**
+     * Test formatErrors() doesn't truncate in the full view (a null length), so it has no "View full entry" links.
+     */
+    public function testFormatErrorsFullViewDoesNotTruncate(): void
+    {
+        $message = str_repeat('a', 2000);
+        $detail = str_repeat('b', 2000);
+        $parser = new LogParser();
+        $entries = $parser->parse(["[08-Dec-2026 16:11:25 UTC] PHP Warning:  {$message}\n", "{$detail}\n"]);
+        $actual = $this->getFormatErrorsOutput($entries, null, 10000);
+
+        $this->assertStringContainsString($message, $actual);
+        $this->assertStringContainsString($detail, $actual);
+        $this->assertStringNotContainsString('[...]', $actual);
+        $this->assertStringNotContainsString('View full entry', $actual);
+        $this->assertStringContainsString(sprintf('id="%s-%s"', ErrorLog::KEY, $entries[0]->getKey()), $actual);
+    }
+
+    /**
+     * Test formatErrors() links a truncated entry to the same entry in the full view.
+     */
+    public function testFormatErrorsLinksTruncatedEntries(): void
+    {
+        $parser = new LogParser();
+        $entries = $parser->parse(LogParserTest::getLogLines(LogParserTest::LOG_MULTI_LINE));
+
+        // Nothing is cut at 300 characters: no links.
+        $actual = $this->getFormatErrorsOutput($entries, 300, 100);
+        $this->assertStringNotContainsString('View full entry', $actual);
+
+        // Every entry is cut at 20 characters: one link each, to its own ID in the full view.
+        $actual = $this->getFormatErrorsOutput($entries, 20, 100);
+        $this->assertSame(5, substr_count($actual, 'View full entry'));
+        foreach ($entries as $entry) {
+            $id = sprintf('%s-%s', ErrorLog::KEY, $entry->getKey());
+            $this->assertStringContainsString(sprintf('<li id="%s"', $id), $actual);
+            $this->assertStringContainsString('#' . $id . '"', $actual);
+        }
+        $this->assertSame(5, substr_count($actual, sprintf('%s=%s', ErrorLog::KEY, ErrorLog::ARG_VIEW)));
+        $this->assertSame(5, substr_count($actual, ErrorLog::NONCE . '='));
+    }
+
+    /**
+     * Test validateLogFile() accepts a readable log, and throws for a missing one.
+     */
+    public function testValidateLogFile(): void
+    {
+        $validateLogFile = $this->reflection->getMethod('validateLogFile');
+        $this->assertNull(
+            $validateLogFile->invoke($this->error_log, dirname(__DIR__) . '/assets/' . LogParserTest::LOG_MULTI_LINE)
+        );
+
+        $this->expectException(RuntimeException::class);
+        $validateLogFile->invoke($this->error_log, dirname(__DIR__) . '/assets/does-not-exist.log');
+    }
+
+    /**
      * Get the output of formatErrors().
      * @param LogEntry[] $entries
-     * @param int $length
+     * @param int|null $length
      * @param int $limit
      * @return string
      */
-    private function getFormatErrorsOutput(array $entries, int $length, int $limit): string
+    private function getFormatErrorsOutput(array $entries, ?int $length, int $limit): string
     {
         $formatErrors = $this->reflection->getMethod('formatErrors');
         ob_start();

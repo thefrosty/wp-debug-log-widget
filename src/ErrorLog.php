@@ -20,6 +20,7 @@ use function count;
 use function esc_attr;
 use function esc_html;
 use function esc_html__;
+use function esc_url;
 use function fclose;
 use function file;
 use function file_exists;
@@ -28,7 +29,8 @@ use function fopen;
 use function get_current_user_id;
 use function getenv;
 use function implode;
-use function is_array;
+use function is_file;
+use function is_readable;
 use function is_resource;
 use function is_super_admin;
 use function mb_strlen;
@@ -47,7 +49,9 @@ use function strtolower;
 use function wp_add_dashboard_widget;
 use function wp_add_inline_script;
 use function wp_create_nonce;
+use function wp_die;
 use function wp_enqueue_script;
+use function wp_nonce_url;
 use function wp_register_script;
 use function wp_safe_redirect;
 use function wp_send_json_error;
@@ -163,17 +167,18 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
                 );
                 exit;
             case self::ARG_VIEW:
-                if (
-                    !$query->get(self::NONCE) ||
-                    !wp_verify_nonce($query->get(self::NONCE), self::ACTION) ||
-                    !file_exists($filename) ||
-                    !is_array(file($filename))
-                ) {
+                if (!$query->get(self::NONCE) || !wp_verify_nonce($query->get(self::NONCE), self::ACTION)) {
                     wp_safe_redirect(admin_url());
                     exit;
                 }
+                try {
+                    $this->validateLogFile($filename);
+                } catch (RuntimeException $e) {
+                    wp_die(esc_html($e->getMessage()));
+                }
                 $parser = new LogParser();
-                $this->formatErrors($parser->parse(file($filename)), 1000, 10000);
+                // The full view isn't truncated.
+                $this->formatErrors($parser->parse(file($filename) ?: []), null, 10000);
                 exit;
         }
     }
@@ -293,23 +298,7 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
         }
 
         try {
-            $file_size = filesize($filename);
-            $memory_limit_bytes = $this->byteConvert(WP_MEMORY_LIMIT);
-            // If there is an error.
-            if ($file_size === false || !$memory_limit_bytes) {
-                throw new RuntimeException('Error reading filesize or getting WP_MEMORY_LIMIT');
-            }
-            // If the file size is greater than our allowed server memory (minus 5MB).
-            if ($file_size >= ($memory_limit_bytes - (5 * 1024))) {
-                throw new RuntimeException(
-                    sprintf(
-                        'File size (%s MB) exceeds the memory limit defined by WP_MEMORY_LIMIT of %s. 
-                        Not parsing to avoid possible exhaustion errors.',
-                        round($file_size / 1024 / 1024, 2),
-                        WP_MEMORY_LIMIT
-                    )
-                );
-            }
+            $this->validateLogFile($filename);
         } catch (RuntimeException $e) {
             printf('<p><em>%s <br><code>%s</code></em></p>', esc_html($e->getMessage()), $filename);
 
@@ -320,14 +309,46 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
     }
 
     /**
+     * Make sure the log file can be read into memory: it must exist, and be smaller than WP_MEMORY_LIMIT (minus 5KB).
+     * @param string $filename
+     * @throws RuntimeException When the file can't be read, or is too big to parse.
+     */
+    private function validateLogFile(string $filename): void
+    {
+        if (!is_file($filename) || !is_readable($filename)) {
+            throw new RuntimeException(
+                esc_html__('There was a problem reading the debug log file.', 'wp-debug-log-widget')
+            );
+        }
+
+        $file_size = filesize($filename);
+        $memory_limit_bytes = $this->byteConvert(WP_MEMORY_LIMIT);
+        // If there is an error.
+        if ($file_size === false || !$memory_limit_bytes) {
+            throw new RuntimeException('Error reading filesize or getting WP_MEMORY_LIMIT');
+        }
+        // If the file size is greater than our allowed server memory (minus 5KB).
+        if ($file_size >= ($memory_limit_bytes - (5 * 1024))) {
+            throw new RuntimeException(
+                sprintf(
+                    'File size (%s MB) exceeds the memory limit defined by WP_MEMORY_LIMIT of %s. 
+                    Not parsing to avoid possible exhaustion errors.',
+                    round($file_size / 1024 / 1024, 2),
+                    WP_MEMORY_LIMIT
+                )
+            );
+        }
+    }
+
+    /**
      * Output the log entries, newest first.
      * @param LogEntry[] $entries The parsed log entries (see LogParser::parse()).
-     * @param int $length Maximum length of each line before it's truncated.
+     * @param int|null $length Maximum length of each line before it's truncated, null for no truncation (full view).
      * @param int $limit Maximum number of entries to show.
      */
-    private function formatErrors(array $entries, int $length, int $limit): void
+    private function formatErrors(array $entries, ?int $length, int $limit): void
     {
-        $full_view = $limit >= 1000;
+        $full_view = $length === null;
         printf(
             '<div id="%s-php-errors" style="max-height:%s;overflow:auto;padding:0;border:1px solid #ccc;">',
             esc_attr($this->getDomain()),
@@ -337,8 +358,9 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
 
         foreach (array_slice($entries, 0, $limit) as $i => $entry) {
             printf(
-                '<li style="padding:%s;background-color:%s;border-bottom:1px solid #ececec;margin:0;' .
+                '<li id="%s" style="padding:%s;background-color:%s;border-bottom:1px solid #ececec;margin:0;' .
                 'overflow-wrap:anywhere;">',
+                esc_attr($this->getEntryId($entry)),
                 $full_view ? '15px 5px' : '8px 5px 10px',
                 $i % 2 === 0 ? '#fdfdfd' : '#faf9f7'
             );
@@ -357,11 +379,16 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
 
     /**
      * Output a single log entry: timestamp, error type, message, repeat count and any detail lines (stack trace).
+     * When anything was truncated, link to the entry in the (untruncated) full view.
      * @param LogEntry $entry
-     * @param int $length Maximum length of each line before it's truncated.
+     * @param int|null $length Maximum length of each line before it's truncated, null for no truncation.
      */
-    private function formatEntry(LogEntry $entry, int $length): void
+    private function formatEntry(LogEntry $entry, ?int $length): void
     {
+        $message = $this->truncate($entry->getMessage(), $length);
+        $details = array_map(fn(string $line): string => $this->truncate($line, $length), $entry->getDetails());
+        $truncated = $message !== $entry->getMessage() || $details !== $entry->getDetails();
+
         if ($entry->getTimestamp() !== null) {
             printf('<strong>[%s]</strong> ', esc_html($entry->getTimestamp()));
         }
@@ -374,7 +401,7 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
             );
         }
 
-        echo esc_html($this->truncate($entry->getMessage(), $length));
+        echo esc_html($message);
 
         if ($entry->getCount() > 1) {
             printf(
@@ -388,18 +415,40 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
             );
         }
 
-        if ($entry->getDetails() !== []) {
+        if ($details !== []) {
             printf(
                 '<pre style="margin:6px 0 0;padding:6px;background-color:#f6f7f7;font-size:11px;' .
                 'white-space:pre-wrap;overflow-wrap:anywhere;">%s</pre>',
-                esc_html(
-                    implode(
-                        PHP_EOL,
-                        array_map(fn(string $line): string => $this->truncate($line, $length), $entry->getDetails())
-                    )
-                )
+                esc_html(implode(PHP_EOL, $details))
             );
         }
+
+        if ($truncated) {
+            printf(
+                '<p style="margin:6px 0 0;"><a href="%s" target="_blank">%s</a></p>',
+                esc_url($this->getViewUrl() . '#' . $this->getEntryId($entry)),
+                esc_html__('View full entry', 'wp-debug-log-widget')
+            );
+        }
+    }
+
+    /**
+     * The HTML ID of an entry, used to link to it in the full view.
+     * @param LogEntry $entry
+     * @return string
+     */
+    private function getEntryId(LogEntry $entry): string
+    {
+        return sprintf('%s-%s', self::KEY, $entry->getKey());
+    }
+
+    /**
+     * The (nonced) URL of the full view.
+     * @return string
+     */
+    private function getViewUrl(): string
+    {
+        return wp_nonce_url(add_query_arg(self::KEY, self::ARG_VIEW, ''), self::ACTION, self::NONCE);
     }
 
     /**
@@ -420,12 +469,12 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
     /**
      * Truncate a string to a maximum length (multibyte safe), appending ` [...]` when it's cut.
      * @param string $value
-     * @param int $length
+     * @param int|null $length Null for no truncation.
      * @return string
      */
-    private function truncate(string $value, int $length): string
+    private function truncate(string $value, ?int $length): string
     {
-        if (mb_strlen($value) <= $length) {
+        if ($length === null || mb_strlen($value) <= $length) {
             return $value;
         }
 
