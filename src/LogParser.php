@@ -28,7 +28,7 @@ class LogParser
     public const string PATTERN_TIMESTAMP = '/^\[(\d{2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2}:\d{2}(?: [^\]]+)?)\]\s*(.*)$/';
 
     /**
-     * Matches PHP's `PHP Fatal error:  message` prefix, capturing the error type and the message.
+     * Matches PHP's `PHP Fatal error: message` prefix, capturing the error type and the message.
      */
     public const string PATTERN_PHP_ERROR = '/^PHP ([A-Za-z ]+?):\s+(.*)$/';
 
