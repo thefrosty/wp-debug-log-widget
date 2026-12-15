@@ -327,7 +327,7 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
         // WP_MEMORY_LIMIT can be a shorthand string (256M) or an int; -1 means no limit.
         $memory_limit_bytes = wp_convert_hr_to_bytes((string)WP_MEMORY_LIMIT);
         // If the file size is greater than our allowed server memory (minus 5KB).
-        if ($memory_limit_bytes > 0 && $file_size >= ($memory_limit_bytes - (5 * 1024))) {
+        if ($memory_limit_bytes > 0 && $file_size >= $memory_limit_bytes - (5 * 1024)) {
             throw new RuntimeException(
                 sprintf(
                     'File size (%s MB) exceeds the memory limit defined by WP_MEMORY_LIMIT of %s. 
