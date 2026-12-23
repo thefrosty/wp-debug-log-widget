@@ -9,6 +9,7 @@ use TheFrosty\WpUtilities\Plugin\AbstractHookProvider;
 use TheFrosty\WpUtilities\Plugin\HttpFoundationRequestInterface;
 use TheFrosty\WpUtilities\Plugin\HttpFoundationRequestTrait;
 use TheFrosty\WpUtilities\WpAdmin\Capabilities;
+use WP_Http;
 use function _n;
 use function add_query_arg;
 use function admin_url;
@@ -155,8 +156,7 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
                     wp_safe_redirect(admin_url());
                     exit;
                 }
-                $stream = fopen($filename, 'wb');
-                fclose($stream);
+                $this->clearLogFile();
                 wp_safe_redirect(
                     add_query_arg(
                         self::ARG_ACTION,
@@ -212,7 +212,7 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
      */
     protected function enqueueScript(string $hook): void
     {
-        if ($hook !== 'index.php') {
+        if ($hook !== 'index.php' || !$this->currentUserCan()) {
             return;
         }
 
@@ -256,10 +256,11 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
     {
         check_ajax_referer(self::ACTION, 'nonce');
 
-        $filename = $this->getLogFileName();
-        $stream = fopen($filename, 'wb');
-        if (is_resource($stream)) {
-            fclose($stream);
+        if (!$this->currentUserCan()) {
+            wp_send_json_error(status_code: WP_Http::FORBIDDEN);
+        }
+
+        if ($this->clearLogFile()) {
             wp_send_json_success();
         }
         wp_send_json_error();
@@ -280,6 +281,17 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
     }
 
     /**
+     * Empty the log file.
+     * @return bool False when the file can't be written.
+     */
+    private function clearLogFile(): bool
+    {
+        $stream = fopen($this->getLogFileName(), 'wb');
+
+        return is_resource($stream) && fclose($stream);
+    }
+
+    /**
      * Dashboard widget view handler callback.
      * phpcs:disable Squiz.Commenting.FunctionCommentThrowTag.Missing
      */
@@ -290,7 +302,7 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
             printf(
                 '<p><em>%s <code>%s</code></em></p>',
                 esc_html__('There was a problem reading the debug log file.', 'wp-debug-log-widget'),
-                $filename
+                esc_html($filename)
             );
 
             return;
@@ -299,7 +311,7 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
         try {
             $this->validateLogFile($filename);
         } catch (RuntimeException $e) {
-            printf('<p><em>%s <br><code>%s</code></em></p>', esc_html($e->getMessage()), $filename);
+            printf('<p><em>%s <br><code>%s</code></em></p>', esc_html($e->getMessage()), esc_html($filename));
 
             return;
         }

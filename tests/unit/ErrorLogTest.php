@@ -13,14 +13,18 @@ use TheFrosty\WpDebugLogWidget\ErrorLog;
 use TheFrosty\WpDebugLogWidget\LogEntry;
 use TheFrosty\WpDebugLogWidget\LogParser;
 use Throwable;
+use function add_filter;
 use function admin_url;
 use function dirname;
+use function file_get_contents;
+use function file_put_contents;
 use function function_exists;
 use function method_exists;
 use function network_home_url;
 use function ob_get_clean;
 use function ob_start;
 use function parse_url;
+use function remove_filter;
 use function sanitize_key;
 use function set_current_screen;
 use function sprintf;
@@ -28,6 +32,13 @@ use function str_repeat;
 use function strpos;
 use function substr;
 use function substr_count;
+use function sys_get_temp_dir;
+use function tempnam;
+use function unlink;
+use function wp_create_nonce;
+use function wp_delete_user;
+use function wp_generate_password;
+use function wp_insert_user;
 use function wp_json_encode;
 use function wp_set_current_user;
 use const PHP_URL_HOST;
@@ -136,6 +147,51 @@ class ErrorLogTest extends TestCase
         } catch (Throwable $throwable) {
             $this->assertInstanceOf(ReflectionException::class, $throwable);
         }
+    }
+
+    /**
+     * A user without access can't clear the log file, even with a valid nonce.
+     */
+    public function testWpDebugLogClearRequiresPermission(): void
+    {
+        $filename = (string)tempnam(sys_get_temp_dir(), 'debug-log');
+        file_put_contents($filename, 'PHP Warning: test');
+        $user_id = wp_insert_user([
+            'user_login' => 'log-subscriber',
+            'user_pass' => wp_generate_password(),
+            'user_email' => 'log-subscriber@example.org',
+            'role' => 'subscriber',
+        ]);
+        $this->assertIsInt($user_id);
+        wp_set_current_user($user_id);
+
+        $log_file = static fn(): string => $filename;
+        $die_handler = static fn(): callable => static function (): never {
+            throw new RuntimeException('died');
+        };
+        add_filter(ErrorLog::TAG_LOG_FILE, $log_file);
+        add_filter('wp_doing_ajax', '__return_true');
+        add_filter('wp_die_ajax_handler', $die_handler);
+        $_REQUEST['nonce'] = wp_create_nonce(ErrorLog::ACTION);
+
+        ob_start();
+        try {
+            $this->reflection->getMethod('wpDebugLogClear')->invoke($this->error_log);
+        } catch (RuntimeException) {
+            // `wp_send_json_error()` ends the request.
+        } finally {
+            $output = (string)ob_get_clean();
+            unset($_REQUEST['nonce']);
+            remove_filter(ErrorLog::TAG_LOG_FILE, $log_file);
+            remove_filter('wp_doing_ajax', '__return_true');
+            remove_filter('wp_die_ajax_handler', $die_handler);
+            wp_set_current_user(0);
+            wp_delete_user($user_id);
+        }
+
+        $this->assertStringContainsString('"success":false', $output);
+        $this->assertSame('PHP Warning: test', file_get_contents($filename));
+        unlink($filename);
     }
 
     /**
