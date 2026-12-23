@@ -6,13 +6,26 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-* Update `thefrosty/wp-utilities` to `^4.3`.
+## 2.0.1 - 2026-12-23
+
+* Security: only users who can manage the debug log can clear it, and only they get the clear script and its nonce.
+* Fix a fatal error when clearing a log file that isn't writable.
+* Escape the log's file name and error messages.
+
+## 2.0.0 - 2026-12-08
+
+* Update `thefrosty/wp-utilities` to `^4.4`.
+* Update from GitHub releases; WordPress.org updates are only disabled for Composer installs.
 * Group multi-line log entries (stack traces, multi-line messages) instead of listing each line, newest first.
 * Collapse repeated entries into one, with a "logged N times" count; the error count now counts entries, not lines.
 * Label the PHP error type (Fatal error, Warning, Deprecated, ...) and escape the log contents.
 * Don't truncate entries in the full log view; truncated widget entries link to the same entry in the full view.
 * Check the log file size before parsing it in the full log view, as the widget already did.
 * Use `wp_convert_hr_to_bytes()` to read `WP_MEMORY_LIMIT`, which can be an int (it threw a `TypeError`) or `-1` (no limit).
+
+## 1.9.0 - 2026-12-06
+
+* Update `thefrosty/wp-utilities` to `^4.3`.
 
 ## 1.8.0 - 2026-11-24
 
