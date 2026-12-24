@@ -6,6 +6,7 @@ namespace TheFrosty\Tests\WpDebugLogWidget;
 
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\UsesClass;
+use DateTimeZone;
 use ReflectionException;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Request;
@@ -33,6 +34,7 @@ use function strpos;
 use function substr;
 use function substr_count;
 use function sys_get_temp_dir;
+use function update_option;
 use function tempnam;
 use function unlink;
 use function wp_create_nonce;
@@ -86,7 +88,7 @@ class ErrorLogTest extends TestCase
     {
         $constants = $this->getClassConstants();
         $this->assertNotEmpty($constants);
-        $this->assertCount(11, $constants);
+        $this->assertCount(12, $constants);
     }
 
     /**
@@ -268,7 +270,7 @@ class ErrorLogTest extends TestCase
         $this->assertSame(5, substr_count($actual, '<pre '));
         // The newest entry comes first, with its detail lines kept in order below it.
         $this->assertStringStartsWith(
-            '<strong>[08-Dec-2026 16:20:22 UTC]</strong> Email from',
+            '<strong>[08-Dec-2026 16:20:22 UTC]</strong></time> Email from',
             substr($actual, strpos($actual, '<strong>'))
         );
         $this->assertStringContainsString(
@@ -372,6 +374,69 @@ class ErrorLogTest extends TestCase
 
         $this->expectException(RuntimeException::class);
         $validateLogFile->invoke($this->error_log, dirname(__DIR__) . '/assets/does-not-exist.log');
+    }
+
+    /**
+     * Test formatErrors() shows timestamps in the site's timezone, keeping the logged timestamp in the title.
+     */
+    public function testFormatErrorsConvertsToSiteTimezone(): void
+    {
+        update_option('timezone_string', 'America/Los_Angeles');
+        $actual = $this->getFormatErrorsOutput($this->getTimezoneEntries(), 300, 100);
+
+        $this->assertStringContainsString('<strong>[22-Dec-2026 18:59:36 PST]</strong>', $actual);
+        $this->assertStringContainsString('datetime="2026-12-23T02:59:36+00:00"', $actual);
+        $this->assertStringContainsString('title="Logged as 23-Dec-2026 02:59:36 UTC"', $actual);
+        // A timestamp logged in another timezone is converted too.
+        $this->assertStringContainsString('<strong>[08-Dec-2026 16:11:25 PST]</strong>', $actual);
+        $this->assertStringContainsString('datetime="2026-12-09T03:11:25+03:00"', $actual);
+    }
+
+    /**
+     * Test formatErrors() shows UTC (not "+00:00") for a site set to UTC+0, the WordPress default.
+     */
+    public function testFormatErrorsSiteTimezoneUtcOffset(): void
+    {
+        update_option('timezone_string', '');
+        update_option('gmt_offset', 0);
+        $actual = $this->getFormatErrorsOutput($this->getTimezoneEntries(), 300, 100);
+
+        $this->assertStringContainsString('<strong>[23-Dec-2026 02:59:36 UTC]</strong>', $actual);
+        $this->assertStringContainsString('<strong>[09-Dec-2026 00:11:25 UTC]</strong>', $actual);
+        $this->assertStringNotContainsString('+00:00]', $actual);
+    }
+
+    /**
+     * Test the timezone filter: another timezone, or null to show timestamps as logged.
+     */
+    public function testFormatErrorsTimezoneFilter(): void
+    {
+        $tokyo = static fn(): DateTimeZone => new DateTimeZone('Asia/Tokyo');
+        add_filter(ErrorLog::TAG_TIMEZONE, $tokyo);
+        $actual = $this->getFormatErrorsOutput($this->getTimezoneEntries(), 300, 100);
+        remove_filter(ErrorLog::TAG_TIMEZONE, $tokyo);
+        $this->assertStringContainsString('<strong>[23-Dec-2026 11:59:36 JST]</strong>', $actual);
+
+        add_filter(ErrorLog::TAG_TIMEZONE, '__return_null');
+        $actual = $this->getFormatErrorsOutput($this->getTimezoneEntries(), 300, 100);
+        remove_filter(ErrorLog::TAG_TIMEZONE, '__return_null');
+        $this->assertStringContainsString('<strong>[23-Dec-2026 02:59:36 UTC]</strong>', $actual);
+        $this->assertStringContainsString('<strong>[09-Dec-2026 03:11:25 Europe/Moscow]</strong>', $actual);
+        $this->assertStringNotContainsString('<time', $actual);
+    }
+
+    /**
+     * Two entries for the timezone tests: one logged in UTC, one in Europe/Moscow (UTC+3).
+     * @return LogEntry[]
+     */
+    private function getTimezoneEntries(): array
+    {
+        $parser = new LogParser();
+
+        return $parser->parse([
+            "[09-Dec-2026 03:11:25 Europe/Moscow] PHP Notice:  Logged in Moscow\n",
+            "[23-Dec-2026 02:59:36 UTC] PHP Warning:  Logged in UTC\n",
+        ]);
     }
 
     /**
