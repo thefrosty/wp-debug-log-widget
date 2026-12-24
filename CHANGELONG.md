@@ -6,6 +6,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+* Show log timestamps in the site's timezone (Settings → General), with the logged timestamp in a tooltip. Filter `thefrosty/wp_debug_log_widget/timezone` to use another `DateTimeZone`, or return `null` to show timestamps as logged.
+
 ## 2.0.1 - 2026-12-23
 
 * Security: only users who can manage the debug log can clear it, and only they get the clear script and its nonce.

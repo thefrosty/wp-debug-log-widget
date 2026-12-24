@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace TheFrosty\WpDebugLogWidget;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use RuntimeException;
 use TheFrosty\WpUtilities\Plugin\AbstractHookProvider;
 use TheFrosty\WpUtilities\Plugin\HttpFoundationRequestInterface;
 use TheFrosty\WpUtilities\Plugin\HttpFoundationRequestTrait;
 use TheFrosty\WpUtilities\WpAdmin\Capabilities;
 use WP_Http;
+use function __;
 use function _n;
 use function add_query_arg;
 use function admin_url;
@@ -49,6 +52,7 @@ use function wp_add_dashboard_widget;
 use function wp_add_inline_script;
 use function wp_convert_hr_to_bytes;
 use function wp_create_nonce;
+use function wp_date;
 use function wp_die;
 use function wp_enqueue_script;
 use function wp_nonce_url;
@@ -56,7 +60,9 @@ use function wp_register_script;
 use function wp_safe_redirect;
 use function wp_send_json_error;
 use function wp_send_json_success;
+use function wp_timezone;
 use function wp_verify_nonce;
+use const DATE_ATOM;
 use const PHP_EOL;
 use const PHP_URL_HOST;
 use const WP_CONTENT_DIR;
@@ -82,6 +88,7 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
     public const string TAG_LOG_FILE = 'thefrosty/wp_debug_log_widget/filename';
     public const string TAG_LOG_FILE_LIMIT = 'thefrosty/wp_debug_log_widget/file_limit';
     public const string TAG_LOG_FILE_LENGTH = 'thefrosty/wp_debug_log_widget/file_length';
+    public const string TAG_TIMEZONE = 'thefrosty/wp_debug_log_widget/timezone';
     public const ACTION = self::class;
     public const string KEY = 'wpdebuglog';
     public const string NONCE = '_wpdebuglog_nonce';
@@ -401,7 +408,7 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
         $truncated = $message !== $entry->getMessage() || $details !== $entry->getDetails();
 
         if ($entry->getTimestamp() !== null) {
-            printf('<strong>[%s]</strong> ', esc_html($entry->getTimestamp()));
+            $this->formatTimestamp($entry);
         }
 
         if ($entry->getType() !== null) {
@@ -441,6 +448,54 @@ class ErrorLog extends AbstractHookProvider implements HttpFoundationRequestInte
                 esc_html__('View full entry', 'wp-debug-log-widget')
             );
         }
+    }
+
+    /**
+     * Output an entry's timestamp, converted to the display timezone (the site's timezone by default).
+     * The logged timestamp stays in the title, and the machine-readable time in `datetime`.
+     * @param LogEntry $entry
+     */
+    private function formatTimestamp(LogEntry $entry): void
+    {
+        $date = $entry->getDateTime();
+        $timezone = $this->getDisplayTimezone();
+        // Can't parse it, or not converting: show it as logged.
+        if ($date === null || $timezone === null) {
+            printf('<strong>[%s]</strong> ', esc_html($entry->getTimestamp()));
+
+            return;
+        }
+
+        printf(
+            '<time datetime="%s" title="%s"><strong>[%s]</strong></time> ',
+            esc_attr($date->format(DATE_ATOM)),
+            esc_attr(
+                sprintf(
+                    /* translators: %s: the timestamp as written in the log file. */
+                    __('Logged as %s', 'wp-debug-log-widget'),
+                    $entry->getTimestamp()
+                )
+            ),
+            esc_html(wp_date(LogEntry::TIMESTAMP_FORMAT, $date->getTimestamp(), $timezone))
+        );
+    }
+
+    /**
+     * The timezone log timestamps are shown in: the site's timezone, unless filtered.
+     * A site set to "UTC+0" shows UTC, not "+00:00".
+     * @return DateTimeZone|null Null to show timestamps as logged.
+     */
+    private function getDisplayTimezone(): ?DateTimeZone
+    {
+        $timezone = apply_filters(self::TAG_TIMEZONE, wp_timezone());
+        if (!$timezone instanceof DateTimeZone) {
+            return null;
+        }
+
+        // An offset-only timezone (no location) of zero is UTC.
+        $is_utc_offset = $timezone->getLocation() === false && $timezone->getOffset(new DateTimeImmutable()) === 0;
+
+        return $is_utc_offset ? new DateTimeZone(LogEntry::TIMEZONE_DEFAULT) : $timezone;
     }
 
     /**

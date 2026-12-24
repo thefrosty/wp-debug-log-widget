@@ -10,6 +10,7 @@ use TheFrosty\WpDebugLogWidget\LogParser;
 use function array_map;
 use function dirname;
 use function file;
+use const DATE_ATOM;
 
 /**
  * Class LogParserTest
@@ -170,5 +171,26 @@ class LogParserTest extends TestCase
         $this->assertNull($entries[1]->getTimestamp());
         $this->assertNull($entries[1]->getType());
         $this->assertSame('orphan line', $entries[1]->getMessage());
+    }
+
+    /**
+     * Test LogEntry::getDateTime() parses the logged timestamp in its own timezone.
+     */
+    public function testGetDateTime(): void
+    {
+        $entries = $this->parser->parse([
+            "[08-Dec-2026 16:11:25 America/Los_Angeles] PHP Notice:  Los Angeles\n",
+            "[23-Dec-2026 02:59:36 UTC] PHP Notice:  UTC\n",
+            "orphan line without a timestamp\n",
+        ]);
+        $this->assertCount(3, $entries);
+
+        $this->assertSame('2026-12-23T02:59:36+00:00', $entries[0]->getDateTime()?->format(DATE_ATOM));
+        $this->assertSame('2026-12-08T16:11:25-08:00', $entries[1]->getDateTime()?->format(DATE_ATOM));
+        $this->assertNull($entries[2]->getDateTime());
+
+        // A timestamp that can't be parsed.
+        $entry = new LogEntry('not a date', null, 'message');
+        $this->assertNull($entry->getDateTime());
     }
 }
