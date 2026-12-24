@@ -178,10 +178,11 @@ class LogParserTest extends TestCase
      */
     public function testGetDateTime(): void
     {
+        // A line before the first timestamp is its own entry, with no timestamp.
         $entries = $this->parser->parse([
+            "orphan line without a timestamp\n",
             "[08-Dec-2026 16:11:25 America/Los_Angeles] PHP Notice:  Los Angeles\n",
             "[23-Dec-2026 02:59:36 UTC] PHP Notice:  UTC\n",
-            "orphan line without a timestamp\n",
         ]);
         $this->assertCount(3, $entries);
 
