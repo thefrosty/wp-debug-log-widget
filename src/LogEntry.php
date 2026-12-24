@@ -6,7 +6,7 @@ namespace TheFrosty\WpDebugLogWidget;
 
 use DateTimeImmutable;
 use DateTimeZone;
-use Exception;
+use Throwable;
 use function implode;
 use function md5;
 
@@ -20,6 +20,7 @@ final class LogEntry
 
     /** The date format PHP writes log timestamps in (e.g. `23-Dec-2026 02:59:36 UTC`). */
     public const string TIMESTAMP_FORMAT = 'd-M-Y H:i:s T';
+
     /** The timezone of a logged timestamp that doesn't name one. */
     public const string TIMEZONE_DEFAULT = 'UTC';
     public const string TYPE_DEPRECATED = 'Deprecated';
@@ -67,7 +68,7 @@ final class LogEntry
         try {
             // A timezone in the timestamp (UTC, America/Los_Angeles, +02:00) takes precedence over the default.
             return new DateTimeImmutable($this->timestamp, new DateTimeZone(self::TIMEZONE_DEFAULT));
-        } catch (Exception) {
+        } catch (Throwable) {
             return null;
         }
     }
