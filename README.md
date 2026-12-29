@@ -17,7 +17,7 @@ To install this package, edit your `composer.json` file:
 ```json
 {
     "require": {
-        "thefrosty/wp-debug-log-widget": "^1.8"
+        "thefrosty/wp-debug-log-widget": "^2.0"
     }
 }
 ```
@@ -27,4 +27,4 @@ Then run:
 
 Or, run:
 
-`$ composer require thefrosty/wp-debug-log-widget:^1.6`
+`$ composer require thefrosty/wp-debug-log-widget`
